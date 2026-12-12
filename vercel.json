@@ -20,6 +20,7 @@
     },
     "participant-site": {
       "root": ".",
+      "framework": "vite",
       "buildCommand": "node scripts/prepare-vercel-assets.js",
       "outputDirectory": "public"
     }
