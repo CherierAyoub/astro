@@ -31,5 +31,11 @@
     "@vitejs/plugin-react": "^5.1.0",
     "prisma": "^6.5.0",
     "vite": "^7.3.8"
+  },
+  "allowScripts": {
+    "@prisma/client@6.19.3": true,
+    "@prisma/engines@6.19.3": true,
+    "prisma@6.19.3": true,
+    "esbuild@0.28.2": true
   }
 }
