@@ -16,7 +16,12 @@
       "root": "organizer-console",
       "framework": "vite",
       "buildCommand": "npm run build",
-      "outputDirectory": "dist"
+      "outputDirectory": "dist",
+      "rewrites": [
+        { "source": "/admin", "destination": "/index.html" },
+        { "source": "/admin/:path*", "destination": "/index.html" },
+        { "source": "/app-ui/:path*", "destination": "/:path*" }
+      ]
     },
     "participant-site": {
       "root": ".",
@@ -33,15 +38,15 @@
     },
     {
       "source": "/admin",
-      "destination": { "service": "organizer-console", "path": "/index.html" }
+      "destination": { "service": "organizer-console" }
     },
     {
       "source": "/admin/:path*",
-      "destination": { "service": "organizer-console", "path": "/index.html" }
+      "destination": { "service": "organizer-console" }
     },
     {
       "source": "/app-ui/:path*",
-      "destination": { "service": "organizer-console", "path": "/:path*" }
+      "destination": { "service": "organizer-console" }
     },
     {
       "source": "/(.*)",
