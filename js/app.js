@@ -71,7 +71,7 @@ function renderList(){
     const li=document.createElement("li"),b=document.createElement("button");
     b.disabled=locked;b.dataset.i=i;
     const status=eventState?.status==="NOT_STARTED"?"Sealed":eventState?.status==="ENDED"?"Closed":state.status==="LOCKED"?"Sealed":sent?"Sent":state.status==="IN_PROGRESS"?"In progress":"Open";
-    b.innerHTML=`<span class="r1"><span class="n">Problem ${state.number}</span><span class="st">${status}</span></span><span class="t">${state.title}</span>`;
+    b.innerHTML=`<span class="r1"><span class="n">Phase ${state.number}</span><span class="st">${status}</span></span><span class="t">${state.title}</span>`;
     b.onclick=()=>pick(i);li.appendChild(b);ul.appendChild(li);
   });
   markCurrent();
@@ -86,8 +86,8 @@ async function pick(i){
   current=i;const summary=serverPhases[i],g=$("gate");if(!summary)return;
   if(eventState?.status!=="RUNNING"||summary?.status==="LOCKED"){
     serverPhase=null;activeProblem=null;$("live").hidden=true;$("sideLive").hidden=true;$("hintLive").hidden=true;$("ansForm").hidden=true;g.hidden=false;
-    g.innerHTML=eventState?.status==="NOT_STARTED"?"<b>The case files are sealed.</b> All phases open when the organizer starts the competition.":eventState?.status==="ENDED"?"<b>The investigation window has closed.</b>":"<b>This phase is not available yet.</b> Refresh after the organizer starts the competition.";
-    $("cTitle").textContent=summary.title;$("cMeta").textContent=CHALLENGE.name+" · Problem "+summary.number+" of "+serverPhases.length;$("fPts").textContent=(summary.maxPoints||0)+" points";markCurrent();stamp();return;
+    g.innerHTML=eventState?.status==="NOT_STARTED"?"<b>The case files are sealed.</b> Phase 01 opens when the organizer starts the competition.":eventState?.status==="ENDED"?"<b>The investigation window has closed.</b>":"<b>This phase is sealed.</b> Submit the previous phase to unlock it.";
+    $("cTitle").textContent=summary.title;$("cMeta").textContent=CHALLENGE.name+" · Phase "+summary.number+" of "+serverPhases.length;$("fPts").textContent=(summary.maxPoints||0)+" points";markCurrent();stamp();return;
   }
   $("live").hidden=false;$("sideLive").hidden=false;$("hintLive").hidden=false;g.hidden=true;$("cTitle").textContent="Loading case file…";
   try{
@@ -98,7 +98,7 @@ async function pick(i){
     serverPhase=null;activeProblem=null;$("live").hidden=true;$("sideLive").hidden=true;$("hintLive").hidden=true;$("ansForm").hidden=true;g.hidden=false;g.textContent=err.message;return;
   }
   const c=activeProblem;
-  $("cTitle").textContent=c.title;$("cMeta").textContent=CHALLENGE.name+" · Problem "+c.id+" of "+serverPhases.length;
+  $("cTitle").textContent=c.title;$("cMeta").textContent=CHALLENGE.name+" · Phase "+c.id+" of "+serverPhases.length;
   $("fPts").textContent=(c.points||0)+" points";
   $("fDate").textContent=EVENT.date;$("fWho").textContent=teamName;
   const body=$("cBody");body.replaceChildren();
@@ -205,7 +205,7 @@ function renderLog(){
   subs.forEach(s=>{
     const li=document.createElement("li"),d=new Date(s.t),time=document.createElement("time");
     time.textContent=d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"});
-    const a=document.createElement("div");a.className="a";a.textContent=`Problem ${s.cid}: ${s.answer}`;
+    const a=document.createElement("div");a.className="a";a.textContent=`Phase ${s.cid}: ${s.answer}`;
     const st=document.createElement("div");st.className="s";st.textContent="Server receipt · "+s.receipt;
     li.append(time,a,st);ul.appendChild(li);
   });
@@ -219,7 +219,7 @@ function renderFinds(){
   const ul=$("finds");ul.innerHTML="";$("findEmpty").style.display=finds.length?"none":"block";
   finds.forEach((f,i)=>{
     const li=document.createElement("li"),sm=document.createElement("small"),tx=document.createElement("div"),x=document.createElement("button");
-    sm.textContent="Problem "+f.cid+" · "+new Date(f.t).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
+    sm.textContent="Phase "+f.cid+" · "+new Date(f.t).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
     tx.textContent=f.text;
     x.type="button";x.className="x";x.textContent="×";x.setAttribute("aria-label","Remove this note");
     x.onclick=()=>{finds.splice(i,1);store.set("finds:"+user,JSON.stringify(finds));renderFinds()};
@@ -300,10 +300,10 @@ async function renderHints(){
   let list=[];
   try{const data=await api(`/api/phases/${p.slug}/hints`);list=data.hints||[]}
   catch(err){const d=document.createElement("div");d.className="cell-none";d.textContent=err.message;box.appendChild(d);return}
-  $("ideTitle").textContent="problem_"+String(p.id).padStart(2,"0")+" — hints.ipynb";
-  $("ideCrumb").innerHTML=`astrodetective <span>›</span> problem_${String(p.id).padStart(2,"0")} <span>›</span> <span>hints</span>`;
+  $("ideTitle").textContent="phase_"+String(p.id).padStart(2,"0")+" — hints.ipynb";
+  $("ideCrumb").innerHTML=`astrodetective <span>›</span> phase_${String(p.id).padStart(2,"0")} <span>›</span> <span>hints</span>`;
   $("stRight").textContent=list.length+(list.length===1?" hint":" hints");
-  if(!list.length){const d=document.createElement("div");d.className="cell-none";d.textContent="# no hints for this problem yet";box.appendChild(d);return}
+  if(!list.length){const d=document.createElement("div");d.className="cell-none";d.textContent="# no hints for this phase yet";box.appendChild(d);return}
   list.forEach((h,i)=>{
     const cell=document.createElement("div");cell.className="cell";
     const head=document.createElement("button");head.type="button";head.className="cell-h";head.setAttribute("aria-expanded","true");

@@ -30,7 +30,7 @@ function validateRoster(contestants) {
 async function main() {
   const contestants = JSON.parse(fs.readFileSync(contestantsPath, 'utf8'));
   validateRoster(contestants);
-  const phases = await prisma.phase.findMany({ orderBy: { number: 'asc' }, select: { id: true } });
+  const phases = await prisma.phase.findMany({ orderBy: { number: 'asc' }, select: { id: true, number: true } });
   if (!phases.length) throw new Error('No challenge phases found. Run the challenge seed before provisioning contestants.');
 
   const prepared = await Promise.all(contestants.map(async (team) => ({
@@ -42,7 +42,6 @@ async function main() {
   const result = await prisma.$transaction(async (tx) => {
     const existingTeams = await tx.team.findMany({ include: { members: { orderBy: { orderIndex: 'asc' } } } });
     const event = await tx.competitionEvent.findFirst();
-    const initialPhaseStatus = event?.status === 'RUNNING' ? 'AVAILABLE' : 'LOCKED';
     const plans = [];
 
     for (const team of prepared) {
@@ -95,7 +94,10 @@ async function main() {
             })),
           },
           phaseStates: {
-            create: phases.map((phase) => ({ phaseId: phase.id, status: initialPhaseStatus })),
+            create: phases.map((phase) => ({
+              phaseId: phase.id,
+              status: event?.status === 'RUNNING' && phase.number === 1 ? 'AVAILABLE' : 'LOCKED',
+            })),
           },
         },
       });

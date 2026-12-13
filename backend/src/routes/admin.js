@@ -14,12 +14,6 @@ const resetEventSchema = z.object({ confirmation: z.literal('RESET EVENT DATA') 
 router.get('/overview', async (req, res, next) => {
   try {
     const event = await getSyncedEvent();
-    if (event.status === 'RUNNING') {
-      await prisma.teamPhaseState.updateMany({
-        where: { status: 'LOCKED' },
-        data: { status: 'AVAILABLE' },
-      });
-    }
     const [teams, phases, submissionsCount, vaultCount] = await Promise.all([
       prisma.team.findMany({
         orderBy: { createdAt: 'asc' },
@@ -34,22 +28,28 @@ router.get('/overview', async (req, res, next) => {
       prisma.vaultAttempt.count(),
     ]);
 
-    const progressMatrix = teams.map((t) => ({
-      teamId: t.id,
-      teamName: t.teamName,
-      status: t.status,
-      memberCount: t.members.length,
-      phases: phases.map((p) => {
-        const st = t.phaseStates.find((s) => s.phaseId === p.id);
-        return {
-          phaseNumber: p.number,
-          phaseSlug: p.slug,
-          status: st?.status ?? 'LOCKED',
-          submittedAt: st?.submittedAt ?? null,
-        };
-      }),
-      totalScore: Math.round(t.phaseScores.reduce((acc, ps) => acc + ps.score, 0) * 100) / 100,
-    }));
+    const progressMatrix = teams.map((t) => {
+      let previousPhasesSubmitted = true;
+      return {
+        teamId: t.id,
+        teamName: t.teamName,
+        status: t.status,
+        memberCount: t.members.length,
+        phases: phases.map((p) => {
+          const st = t.phaseStates.find((s) => s.phaseId === p.id);
+          const rawStatus = st?.status ?? 'LOCKED';
+          const status = !previousPhasesSubmitted ? 'LOCKED' : rawStatus;
+          previousPhasesSubmitted = previousPhasesSubmitted && rawStatus === 'SUBMITTED';
+          return {
+            phaseNumber: p.number,
+            phaseSlug: p.slug,
+            status,
+            submittedAt: st?.submittedAt ?? null,
+          };
+        }),
+        totalScore: Math.round(t.phaseScores.reduce((acc, ps) => acc + ps.score, 0) * 100) / 100,
+      };
+    });
 
     res.json({
       event,
@@ -158,10 +158,13 @@ router.post('/competition/start', async (req, res, next) => {
           startedBy: req.admin.username,
         },
       });
-      await tx.teamPhaseState.updateMany({
-        where: { status: 'LOCKED' },
-        data: { status: 'AVAILABLE' },
-      });
+      const firstPhase = await tx.phase.findUnique({ where: { number: 1 }, select: { id: true } });
+      if (firstPhase) {
+        await tx.teamPhaseState.updateMany({
+          where: { phaseId: firstPhase.id, status: 'LOCKED' },
+          data: { status: 'AVAILABLE' },
+        });
+      }
       return event;
     });
 
@@ -294,7 +297,7 @@ router.post('/teams', async (req, res, next) => {
         phaseStates: {
           create: phases.map((p) => ({
             phaseId: p.id,
-            status: event.status === 'RUNNING' || p.number === 1 ? 'AVAILABLE' : 'LOCKED',
+            status: event.status === 'RUNNING' && p.number === 1 ? 'AVAILABLE' : 'LOCKED',
           })),
         },
       },
@@ -408,7 +411,12 @@ router.get('/teams/:teamId', async (req, res, next) => {
         status: team.status,
         createdAt: team.createdAt,
         members: team.members,
-        phaseStates: team.phaseStates,
+        phaseStates: team.phaseStates.map((state, index, states) => ({
+          ...state,
+          status: states.slice(0, index).every((earlier) => earlier.status === 'SUBMITTED')
+            ? state.status
+            : 'LOCKED',
+        })),
         submissions: team.submissions,
         vaultAttempts: team.vaultAttempts,
       },

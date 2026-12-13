@@ -34,7 +34,19 @@ async function teamHasPhaseUnlocked(teamId, phaseNumber) {
   const state = await prisma.teamPhaseState.findUnique({
     where: { teamId_phaseId: { teamId, phaseId: phase.id } },
   });
-  return Boolean(state && state.status !== 'LOCKED');
+  if (!state || state.status === 'LOCKED') return false;
+  if (phaseNumber === 1) return true;
+
+  const earlierPhases = await prisma.phase.findMany({
+    where: { number: { lt: phaseNumber } },
+    select: { id: true },
+  });
+  const earlierStates = await prisma.teamPhaseState.findMany({
+    where: { teamId, phaseId: { in: earlierPhases.map((item) => item.id) } },
+    select: { status: true },
+  });
+  return earlierStates.length === earlierPhases.length
+    && earlierStates.every((earlier) => earlier.status === 'SUBMITTED');
 }
 
 // Public/team competition clock
@@ -163,12 +175,6 @@ function getEvidencePayload(evidenceKey) {
 router.get('/phases', requireTeamAuth, async (req, res, next) => {
   try {
     const eventState = await getSyncedEvent();
-    if (eventState.status === 'RUNNING') {
-      await prisma.teamPhaseState.updateMany({
-        where: { teamId: req.team.id, status: 'LOCKED' },
-        data: { status: 'AVAILABLE' },
-      });
-    }
     const phases = await prisma.phase.findMany({
       where: { published: true },
       orderBy: { number: 'asc' },
@@ -183,11 +189,15 @@ router.get('/phases', requireTeamAuth, async (req, res, next) => {
       },
     });
 
+    let previousPhasesSubmitted = true;
     const items = phases.map((p) => {
       const state = p.teamStates[0];
       const sub = p.submissions[0];
-      // If event hasn't started yet, participants see all phases as LOCKED in Mission Control
-      const effectiveStatus = eventState.status === 'NOT_STARTED' ? 'LOCKED' : (state?.status ?? 'LOCKED');
+      const rawStatus = state?.status ?? 'LOCKED';
+      const effectiveStatus = eventState.status === 'NOT_STARTED' || !previousPhasesSubmitted
+        ? 'LOCKED'
+        : rawStatus;
+      previousPhasesSubmitted = previousPhasesSubmitted && rawStatus === 'SUBMITTED';
       return {
         number: p.number,
         slug: p.slug,
@@ -214,13 +224,6 @@ router.get('/phases/:slug', requireTeamAuth, async (req, res, next) => {
     if (eventState.status === 'NOT_STARTED') {
       return res.status(403).json({ error: 'Competition has not started yet.' });
     }
-    if (eventState.status === 'RUNNING') {
-      await prisma.teamPhaseState.updateMany({
-        where: { teamId: req.team.id, status: 'LOCKED' },
-        data: { status: 'AVAILABLE' },
-      });
-    }
-
     const phase = await prisma.phase.findUnique({
       where: { slug: req.params.slug },
       include: {
@@ -242,8 +245,8 @@ router.get('/phases/:slug', requireTeamAuth, async (req, res, next) => {
 
     if (!phase) return res.status(404).json({ error: 'Phase not found.' });
     const teamState = phase.teamStates[0];
-    if (!teamState || teamState.status === 'LOCKED') {
-      return res.status(403).json({ error: 'This phase is unavailable. All phases open when the organizer starts the competition.' });
+    if (!teamState || !(await teamHasPhaseUnlocked(req.team.id, phase.number))) {
+      return res.status(403).json({ error: 'This phase is sealed until you submit the previous phase.' });
     }
 
     const drafts = await prisma.draftResponse.findMany({
@@ -321,8 +324,8 @@ router.put('/phases/:slug/draft', requireTeamAuth, async (req, res, next) => {
     if (!phase) return res.status(404).json({ error: 'Phase not found.' });
 
     const teamState = phase.teamStates[0];
-    if (!teamState || teamState.status === 'LOCKED') {
-      return res.status(403).json({ error: 'Phase is locked.' });
+    if (!teamState || !(await teamHasPhaseUnlocked(req.team.id, phase.number))) {
+      return res.status(403).json({ error: 'Phase is sealed until you submit the previous phase.' });
     }
     if (teamState.status === 'SUBMITTED') {
       return res.status(409).json({ error: 'Phase is already submitted and immutable.' });
@@ -422,8 +425,8 @@ router.post('/phases/:slug/submit', requireTeamAuth, async (req, res, next) => {
     }
 
     const teamState = phase.teamStates[0];
-    if (!teamState || teamState.status === 'LOCKED') {
-      return res.status(403).json({ error: 'Phase is locked.' });
+    if (!teamState || !(await teamHasPhaseUnlocked(req.team.id, phase.number))) {
+      return res.status(403).json({ error: 'Phase is sealed until you submit the previous phase.' });
     }
     if (teamState.status === 'SUBMITTED') {
       return res.status(409).json({ error: 'Phase has already been submitted.' });
@@ -579,11 +582,10 @@ router.get('/receipts/:receiptCode', requireTeamAuth, async (req, res, next) => 
 router.get('/archive', requireTeamAuth, async (req, res, next) => {
   try {
     const eventState = await getSyncedEvent();
-    const unlockedStates = await prisma.teamPhaseState.findMany({
-      where: { teamId: req.team.id, status: { not: 'LOCKED' } },
-      select: { phaseId: true },
-    });
-    const unlockedIds = eventState.status === 'NOT_STARTED' ? [] : unlockedStates.map((s) => s.phaseId);
+    const phases = await prisma.phase.findMany({ orderBy: { number: 'asc' }, select: { id: true, number: true } });
+    const unlockedIds = eventState.status === 'NOT_STARTED' ? [] : (await Promise.all(
+      phases.map(async (phase) => (await teamHasPhaseUnlocked(req.team.id, phase.number) ? phase.id : null)),
+    )).filter(Boolean);
 
     const assets = await prisma.evidenceAsset.findMany({
       where: { visibility: 'PARTICIPANT', phaseId: { in: unlockedIds } },
@@ -623,11 +625,8 @@ router.get('/archive/:evidenceKey', requireTeamAuth, async (req, res, next) => {
       return res.status(404).json({ error: 'Evidence record not found.' });
     }
 
-    const state = await prisma.teamPhaseState.findUnique({
-      where: { teamId_phaseId: { teamId: req.team.id, phaseId: asset.phaseId } },
-    });
-    if (!state || state.status === 'LOCKED') {
-      return res.status(403).json({ error: 'Evidence record belongs to a locked phase.' });
+    if (!(await teamHasPhaseUnlocked(req.team.id, asset.phase.number))) {
+      return res.status(403).json({ error: 'Evidence record belongs to a sealed phase.' });
     }
 
     res.json({
@@ -653,12 +652,8 @@ async function requirePhase2Unlocked(req, res, next) {
     if (eventState.status === 'NOT_STARTED') {
       return res.status(403).json({ error: 'Dataset is locked until competition starts.' });
     }
-    const p2 = await prisma.phase.findUnique({ where: { number: 2 } });
-    const state = await prisma.teamPhaseState.findUnique({
-      where: { teamId_phaseId: { teamId: req.team.id, phaseId: p2.id } },
-    });
-    if (!state || state.status === 'LOCKED') {
-      return res.status(403).json({ error: 'Unlock Phase 02 to access the Visual Data Lab.' });
+    if (!(await teamHasPhaseUnlocked(req.team.id, 2))) {
+      return res.status(403).json({ error: 'Submit Phase 01 to unlock Phase 02 and access the Visual Data Lab.' });
     }
     next();
   } catch (err) {
